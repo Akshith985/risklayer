@@ -9,11 +9,11 @@ from nodes.signer import recover_signer
 
 def sample_payload():
     return {
-        "chain_id": 31337,
-        "oracle_address": (
-            "0x1111111111111111111111111111111111111111"
-        ),
         "intent": {
+            "chain_id": 31337,
+            "oracle_address": (
+                "0x1111111111111111111111111111111111111111"
+            ),
             "intent_id": 1,
             "taker": "0x2222222222222222222222222222222222222222",
             "provider": "0x3333333333333333333333333333333333333333",
@@ -44,7 +44,7 @@ def test_node_produces_valid_signature():
 
     recovered = recover_signer(
         31337,
-        sample_payload()["oracle_address"],
+        sample_payload()["intent"]["oracle_address"],
         result["assessment"],
         result["signature"],
     )
