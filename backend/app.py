@@ -22,8 +22,6 @@ RISK_NODES_DIR = ROOT / "risk_nodes"
 if str(RISK_NODES_DIR) not in sys.path:
     sys.path.insert(0, str(RISK_NODES_DIR))
 
-load_dotenv(RISK_NODES_DIR / ".env")
-
 from nodes.aggregator import collect_assessments
 
 

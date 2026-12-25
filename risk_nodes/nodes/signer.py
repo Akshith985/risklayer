@@ -117,6 +117,26 @@ def sign_assessment(
     }
 
 
+def hash_assessment(
+    chain_id: int,
+    verifying_contract: str,
+    assessment: dict
+) -> str:
+    """EIP-712 digest of an assessment, as hex without 0x."""
+
+    message = encode_typed_data(
+        full_message=build_typed_data(
+            chain_id,
+            verifying_contract,
+            assessment
+        )
+    )
+
+    return Web3.keccak(
+        b"\x19" + message.version + message.header + message.body
+    ).hex()
+
+
 def recover_signer(
     chain_id: int,
     verifying_contract: str,
