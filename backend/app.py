@@ -465,7 +465,8 @@ def assess_intent(intent_id: int, request: RiskFeaturesRequest):
     }
 
     try:
-        result = collect_assessments(payload, quorum=3)
+        quorum = int(oracle.functions.quorum().call())
+        result = collect_assessments(payload, quorum=quorum)
     except Exception as exc:
         raise HTTPException(
             status_code=422,
