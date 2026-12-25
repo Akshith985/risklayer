@@ -130,7 +130,7 @@ Design notes:
 
 - Cross-contract wiring is **one-time**: `configureIntentManager` and `configureRiskOracle` can be
   called once, only by the deployer.
-- Node set (4 addresses) and quorum (3) are fixed at `RiskOracle` construction.
+- Node set (4 addresses) and quorum (3 by default) are fixed at `RiskOracle` construction.
 - The signed message binds `intentId`, `taker`, `provider`, `amount`, the decision and risk
   parameters, `validUntil` and a `nonce`, under the domain `"RiskLayer RiskOracle"` version `"1"`.
 - `LiquidityVault` and `IntentManager` use `ReentrancyGuard` on state-changing entry points, and all
@@ -192,21 +192,36 @@ python risk_nodes/scripts/generate_keys.py
 
 This fills `NODE_1_PRIVATE_KEY` ... `NODE_4_PRIVATE_KEY` in `risk_nodes/.env`. Never commit that file.
 
-### 3. Point the deploy script at your node addresses
+### 3. Configure the deploy script
 
-`script/DeployRiskLayer.s.sol` currently hardcodes the four authorized node addresses. Replace them with
-the addresses of *your* keys, otherwise `submitAssessment` will revert with `UnauthorizedNode`:
+The deploy script reads the four authorized node addresses from the environment. Copy the example file
+to the repository root, where `forge` loads it by itself:
 
 ```bash
-cast wallet address --private-key <NODE_1_PRIVATE_KEY>   # repeat for nodes 2-4
+cp .env.example .env
 ```
+
+| Variable | Value |
+| --- | --- |
+| `DEPLOYER_PRIVATE_KEY` | Key that deploys the contracts, with `0x` in front. For a local chain, an Anvil account key |
+| `NODE_1_ADDRESS` ... `NODE_4_ADDRESS` | Addresses of *your* node keys. `generate_keys.py` prints them in step 2 |
+| `QUORUM` | Optional. Signatures an assessment needs, from 1 to 4. Default 3 |
+
+To look up the address of a key again:
+
+```bash
+cast wallet address --private-key <NODE_1_PRIVATE_KEY>
+```
+
+The script stops before it sends anything when an address is missing, zero or used twice. If the
+addresses do not belong to the keys your nodes sign with, `submitAssessment` reverts with
+`UnauthorizedNode`.
 
 ### 4. Run a local chain and deploy
 
 ```bash
 anvil                                   # in a separate terminal
 
-export DEPLOYER_PRIVATE_KEY=<an Anvil account private key>
 forge script script/DeployRiskLayer.s.sol:DeployRiskLayer \
   --rpc-url http://127.0.0.1:8545 --broadcast
 ```
@@ -270,10 +285,10 @@ CI currently runs the Forge checks only; extending it to Python and the frontend
 
 ## Deployment
 
-To deploy to Base Sepolia:
+To deploy to Base Sepolia, set a funded testnet key and your node addresses in `.env` as in
+[step 3](#3-configure-the-deploy-script), then run:
 
 ```bash
-export DEPLOYER_PRIVATE_KEY=<funded testnet key>
 forge script script/DeployRiskLayer.s.sol:DeployRiskLayer \
   --rpc-url https://sepolia.base.org --broadcast
 ```
@@ -291,8 +306,7 @@ These are open problems, not hidden ones. Help is very welcome.
 - **Risk features are user-supplied.** Only `amount` and provider capacity come from chain data. The
   reversal rate, dispute rate, account age, velocity and payment-method risk come from the request.
 - **No settlement step.** An `Approved` intent keeps its liquidity reserved until `expireIntent` is called.
-- **Node addresses are hardcoded** in the deploy script, and several helper scripts hardcode local
-  Anvil addresses.
+- **Several helper scripts hardcode local Anvil addresses** in `risk_nodes/scripts/`.
 - **The CLI helper payloads are out of sync.** The saved JSON files in `risk_nodes/data/` and the
   output of `scripts/create_intent.py` place `chain_id` and `oracle_address` at the top level, while
   `nodes/node.py` and `nodes/aggregator.py` read them from inside `intent`. The backend builds the
@@ -306,7 +320,7 @@ These are open problems, not hidden ones. Help is very welcome.
 - [ ] Run risk nodes as independent services operated by separate parties
 - [ ] Source risk features from verifiable data instead of request parameters
 - [ ] Add a settlement / fill path for approved intents
-- [ ] Make node set and chain configuration environment-driven (deploy script, frontend)
+- [ ] Make chain configuration environment-driven in the frontend
 - [ ] Fix the CLI payload shape and add an integration test covering it
 - [ ] Add Python and frontend jobs to CI
 - [ ] Fuzz and invariant tests for vault accounting and the oracle
