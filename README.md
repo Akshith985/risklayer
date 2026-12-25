@@ -55,8 +55,8 @@ testnet funds only. Hosted instances can take a little while to respond on the f
 1. A **provider** deposits USDC into the `LiquidityVault`.
 2. A **taker** calls `IntentManager.createIntent(provider, amount, expiry)`. The vault reserves
    `amount` of the provider's deposit, so it cannot be withdrawn.
-3. The backend runs the four **risk nodes** on the intent. Each node independently computes a risk
-   score and signs the result with its own key.
+3. The backend sends the intent to the four **risk nodes**, which are separate services. Each node
+   independently computes a risk score and signs the result with its own key.
 4. Anyone submits the collected signatures to `RiskOracle.submitAssessment(...)`.
 5. The oracle rebuilds the EIP-712 digest from the **on-chain** intent, recovers each signer, and
    requires at least `quorum` distinct authorized nodes.
@@ -78,22 +78,24 @@ None ─ createIntent ─► Open ─ resolveIntent(true)  ─► Approved ─ e
 ## Architecture
 
 ```
-┌──────────────┐   HTTP    ┌──────────────────┐  imports  ┌──────────────────────┐
-│  React app   │ ────────► │  FastAPI backend │ ────────► │  risk_nodes (Python) │
-│ (ethers.js)  │           │  (web3.py reads) │           │  engine · signer ·   │
-└──────┬───────┘           └────────┬─────────┘           │  aggregator          │
-       │ MetaMask txs               │ contract reads      └──────────┬───────────┘
-       │                            ▼                                │ EIP-712 signatures
-       │                ┌───────────────────────────────────────────┐│
-       └──────────────► │ LiquidityVault ◄─ IntentManager ◄─ RiskOracle ◄┘
-                        └───────────────────────────────────────────┘
+┌──────────────┐   HTTP    ┌──────────────────┐   HTTP    ┌──────────────────────┐
+│  React app   │ ────────► │  FastAPI backend │ ────────► │  4 risk node services│
+│ (ethers.js)  │           │  (web3.py reads, │ ◄──────── │  engine · signer     │
+└──────┬───────┘           │   aggregator)    │  EIP-712  │  one key each        │
+       │ MetaMask txs      └────────┬─────────┘ signatures└──────────────────────┘
+       │ + signatures               │ contract reads
+       │                            ▼
+       │                ┌──────────────────────────────────────────────┐
+       └──────────────► │ LiquidityVault ◄─ IntentManager ◄─ RiskOracle│
+                        └──────────────────────────────────────────────┘
                                        EVM chain
 ```
 
 - **Contracts** hold funds and enforce the lifecycle. They are the only source of truth.
-- **Risk nodes** are pure functions of an intent plus features. They hold no state.
-- **Backend** reads chain state, assembles the node payload, collects signatures and returns them. It
-  never sends transactions.
+- **Risk nodes** are pure functions of an intent plus features. They hold no state, and each one holds
+  only its own key.
+- **Backend** reads chain state, assembles the node payload, collects signatures over HTTP and returns
+  them. It holds no node key and never sends transactions.
 - **Frontend** sends deposits, withdrawals and intent actions directly from the user's wallet, and
   submits the collected signatures to the oracle.
 
@@ -156,8 +158,17 @@ identical**. Change both together, or signatures will stop verifying.
   Spread and collateral are derived from the score.
 - `signer.py`: builds and signs the EIP-712 typed data, and recovers signers.
 - `node.py`: one node. It validates the payload, runs the engine and signs the assessment.
-- `aggregator.py`: runs the nodes, checks they agree on the assessment and digest, verifies each
-  signature, and returns the signature set once quorum is reached.
+- `service.py`: runs one node as an HTTP service with `POST /assess` and `GET /health`. It refuses to
+  start when its environment holds keys of several nodes.
+- `aggregator.py`: asks the configured node services at the same time and verifies the answers.
+
+What the aggregator does with an answer:
+
+| Answer of a node | Result |
+| --- | --- |
+| Down, slower than 5 seconds, an HTTP error or an unreadable answer | The node is left out. 3 of 4 still reach the quorum |
+| Another assessment, another digest or another intent | The whole request fails |
+| A signature of another key than the configured `NODE_n_ADDRESS`, or a signer twice | The whole request fails |
 
 ## Getting started
 
@@ -186,11 +197,11 @@ If you cloned without `--recurse-submodules`, run `git submodule update --init -
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt eth-account pytest
 
-cp risk_nodes/.env.example risk_nodes/.env
 python risk_nodes/scripts/generate_keys.py
 ```
 
-This fills `NODE_1_PRIVATE_KEY` ... `NODE_4_PRIVATE_KEY` in `risk_nodes/.env`. Never commit that file.
+This writes one file per node, `risk_nodes/.env.node1` to `.env.node4`, each with only the key of that
+node. Never commit these files. It also prints the URL and address of each node for step 5.
 
 ### 3. Point the deploy script at your node addresses
 
@@ -214,7 +225,19 @@ forge script script/DeployRiskLayer.s.sol:DeployRiskLayer \
 The script deploys `MockUSDC`, `LiquidityVault`, `IntentManager` and `RiskOracle`, wires them together
 and prints the addresses.
 
-### 5. Run the backend
+### 5. Run the risk nodes and the backend
+
+Start each node in its own terminal, from `risk_nodes/`:
+
+```bash
+cd risk_nodes
+python -m nodes.service --env-file .env.node1 --port 8101
+python -m nodes.service --env-file .env.node2 --port 8102
+python -m nodes.service --env-file .env.node3 --port 8103
+python -m nodes.service --env-file .env.node4 --port 8104
+```
+
+`http://127.0.0.1:8101/health` shows the ID and address of a node.
 
 Create `backend/.env`:
 
@@ -225,6 +248,15 @@ USDC_ADDRESS=0x...
 VAULT_ADDRESS=0x...
 MANAGER_ADDRESS=0x...
 ORACLE_ADDRESS=0x...
+# Risk nodes, as printed by generate_keys.py
+NODE_1_URL=http://127.0.0.1:8101
+NODE_1_ADDRESS=0x...
+NODE_2_URL=http://127.0.0.1:8102
+NODE_2_ADDRESS=0x...
+NODE_3_URL=http://127.0.0.1:8103
+NODE_3_ADDRESS=0x...
+NODE_4_URL=http://127.0.0.1:8104
+NODE_4_ADDRESS=0x...
 # Optional: extra allowed CORS origins (comma-separated)
 # FRONTEND_URLS=http://localhost:5173
 ```
@@ -281,13 +313,31 @@ forge script script/DeployRiskLayer.s.sol:DeployRiskLayer \
 Then set `RPC_URL=https://sepolia.base.org`, `CHAIN_ID=84532` and the printed contract addresses in
 `backend/.env`. Use a throwaway key with testnet funds only.
 
+### Risk nodes
+
+Run each node on its own host, ideally with a different operator. Set `NODE_ID` and `NODE_PRIVATE_KEY`
+in the environment of that host, without a file:
+
+```bash
+cd risk_nodes
+python -m nodes.service --host 0.0.0.0 --port 8101
+```
+
+The backend needs `NODE_n_URL` and `NODE_n_ADDRESS` for all four nodes. Use `https` URLs, and let only
+the backend reach the nodes: a node signs its assessment for any caller.
+
+To move from the earlier setup with all keys in `risk_nodes/.env`, give each key to one node as
+`NODE_PRIVATE_KEY` and delete the old file. The addresses stay the same, so the contracts do not have
+to be deployed again.
+
 ## Known limitations
 
 These are open problems, not hidden ones. Help is very welcome.
 
-- **The four nodes run in a single process.** The aggregator loads all four keys from one `.env`, so
-  the 3-of-4 quorum is not decentralized yet. The contract supports separate operators; the backend
-  does not use it that way.
+- **Nodes do not check who asks.** Each node runs as its own service with its own key, but it has no
+  authentication and takes the features from the request. Keep the nodes reachable for the backend only.
+- **One disagreeing node stops an assessment.** A node that is down is tolerated, but one that signs a
+  different result fails the request.
 - **Risk features are user-supplied.** Only `amount` and provider capacity come from chain data. The
   reversal rate, dispute rate, account age, velocity and payment-method risk come from the request.
 - **No settlement step.** An `Approved` intent keeps its liquidity reserved until `expireIntent` is called.
@@ -303,7 +353,8 @@ These are open problems, not hidden ones. Help is very welcome.
 
 ## Roadmap
 
-- [ ] Run risk nodes as independent services operated by separate parties
+- [x] Run risk nodes as independent services
+- [ ] Have the risk nodes operated by separate parties, with authenticated requests
 - [ ] Source risk features from verifiable data instead of request parameters
 - [ ] Add a settlement / fill path for approved intents
 - [ ] Make node set and chain configuration environment-driven (deploy script, frontend)
