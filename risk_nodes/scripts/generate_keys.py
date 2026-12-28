@@ -1,54 +1,46 @@
-
+import os
+import sys
 from pathlib import Path
+
 from eth_account import Account
 
-ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
+# Add risk_nodes to Python's module search path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-NODE_NAMES = [
-    "NODE_1_PRIVATE_KEY",
-    "NODE_2_PRIVATE_KEY",
-    "NODE_3_PRIVATE_KEY",
-    "NODE_4_PRIVATE_KEY",
-]
+from config import NODE_IDS, node_env_file
+
+FIRST_PORT = 8101
 
 
 def main():
-    if ENV_PATH.exists():
-        existing = ENV_PATH.read_text(encoding="utf-8")
-        for name in NODE_NAMES:
-            for line in existing.splitlines():
-                if line.startswith(name + "=") and line.split("=", 1)[1].strip():
-                    raise RuntimeError(
-                        f"{name} already exists. Refusing to overwrite keys."
-                    )
+    for node_id in NODE_IDS:
+        if node_env_file(node_id).exists():
+            raise RuntimeError(
+                f"{node_env_file(node_id)} already exists. Refusing to overwrite keys."
+            )
 
-    accounts = [Account.create() for _ in NODE_NAMES]
+    settings = []
 
-    env_lines = [
-        f"{name}={account.key.hex()}"
-        for name, account in zip(NODE_NAMES, accounts)
-    ]
+    for index, node_id in enumerate(NODE_IDS):
+        account = Account.create()
 
-    existing_lines = []
-    if ENV_PATH.exists():
-        existing_lines = [
-            line for line in ENV_PATH.read_text(encoding="utf-8").splitlines()
-            if not any(line.startswith(name + "=") for name in NODE_NAMES)
-        ]
+        # Only the owner may read the file, from the start.
+        descriptor = os.open(
+            node_env_file(node_id), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
+        )
+        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+            file.write(f"NODE_ID={node_id}\nNODE_PRIVATE_KEY=0x{account.key.hex()}\n")
 
-    ENV_PATH.write_text(
-        "\n".join(existing_lines + env_lines) + "\n",
-        encoding="utf-8",
-    )
+        settings.append(f"NODE_{index + 1}_URL=http://127.0.0.1:{FIRST_PORT + index}")
+        settings.append(f"NODE_{index + 1}_ADDRESS={account.address}")
 
-    ENV_PATH.chmod(0o600)
+    print("Generated four local node identities, one file each:\n")
+    for node_id in NODE_IDS:
+        print(node_env_file(node_id))
 
-    print("Generated four local node identities:\n")
-    for index, account in enumerate(accounts, start=1):
-        print(f"Node {index}: {account.address}")
-
-    print("\nPrivate keys saved locally in .env.")
-    print("Do not share or publish this file.")
+    print("\nDo not share or publish these files.")
+    print("\nAdd these lines to backend/.env. They hold no secrets:\n")
+    print("\n".join(settings))
 
 
 if __name__ == "__main__":
