@@ -288,7 +288,7 @@ def main():
 
     parser.add_argument(
         "--output",
-        default="data/aggregated_assessment.json",
+        default="data/onchain_assessment.json",
     )
 
     parser.add_argument(
