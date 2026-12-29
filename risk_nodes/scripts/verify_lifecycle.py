@@ -55,8 +55,8 @@ reserved = vault.functions.reserved(provider).call()
 assessment_recorded = oracle.functions.assessmentSubmitted(intent_id).call()
 
 # Intent struct order:
-# taker, provider, amount, expiry, status
-status = intent[4]
+# id, taker, provider, amount, expiry, status
+status = intent[5]
 
 status_names = {
     0: "None",
@@ -70,7 +70,7 @@ status_names = {
 print("\n========== RISKLAYER LIFECYCLE VERIFICATION ==========")
 print("Intent ID:", intent_id)
 print("Intent status:", status_names.get(status, f"Unknown ({status})"))
-print("Intent amount:", intent[2])
+print("Intent amount:", intent[3])
 print("Provider reserved liquidity:", reserved)
 print("Assessment recorded:", assessment_recorded)
 
